@@ -28,7 +28,8 @@ vertex Varyings pictureVertex(uint id [[vertex_id]], constant Uniforms &u [[buff
 // a 1:2:1 blend, makes both fields carry it.
 fragment float4 pictureFragment(Varyings in [[stage_in]],
                                 constant Uniforms &u [[buffer(0)]],
-                                texture2d<float> source [[texture(0)]]) {
+                                texture2d<float> source [[texture(0)]],
+                                texture2d<float> dimming [[texture(1)]]) {
     constexpr sampler linearSampler(filter::linear, address::clamp_to_edge);
     const int columns = 4;
     const int rows = 12;
@@ -50,7 +51,8 @@ fragment float4 pictureFragment(Varyings in [[stage_in]],
         total += weight * columns;
     }
 
-    float3 color = sum / total;
+    // Interpolation between blocks gives dimmed areas soft edges.
+    float3 color = sum / total * dimming.sample(linearSampler, in.uv).r;
     float luma = dot(color, float3(0.299, 0.587, 0.114));
     return float4(saturate(mix(float3(luma), color, u.saturation)), 1);
 }

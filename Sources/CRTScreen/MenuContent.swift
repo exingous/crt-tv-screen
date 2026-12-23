@@ -49,6 +49,7 @@ struct MenuContent: View {
             }
             Text("Never").tag(0)
         }
+        Toggle("Dim Still Areas", isOn: $model.settings.dimsStillAreas)
         Button("Show Winter Scene Now") { model.showWinterScene() }
             .disabled(model.status != .running)
 

@@ -18,8 +18,8 @@ is a small menu bar app that fixes this:
 - **Flicker reduction** for interlaced video.
 - **Sensible signal**: the video format closest to the TV's own, out of those
   that the converter and macOS both accept.
-- **Burn-in protection**: the picture drifts by a few pixels, and a snowy winter
-  scene takes over when it has been still for a while.
+- **Burn-in protection**: the picture drifts by a few pixels, still areas dim
+  slowly, and a snowy winter scene takes over when nothing moves for a while.
 - **Sound on the TV**, switched back when you stop.
 - **Automatic start** when the TV is plugged in again.
 
@@ -73,9 +73,13 @@ detail than that, so the larger sizes suit video and games better than reading.
 ![The winter scene: snow falling over pine trees under northern lights](docs/winter-scene.png)
 
 A bright image that stays in one place wears a tube unevenly and leaves a
-permanent ghost. CRT Screen works against this in three ways:
+permanent ghost. CRT Screen works against this in four ways:
 
 - The whole picture moves by up to 0.4 % every 30 seconds.
+- Bright areas that stay the same for two minutes while the rest moves, such as a
+  logo over a video, slowly dim to about half their light. They come back when
+  they change or when you move the pointer on the TV. Turn this off with **Dim
+  Still Areas** in the menu.
 - After five minutes without a noticeable change on the TV, a dark, constantly
   moving winter scene replaces the desktop. Playing videos keeps it away. Change
   the delay in the menu, or choose **Show Winter Scene Now**. Move the pointer

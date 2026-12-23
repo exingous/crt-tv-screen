@@ -81,6 +81,8 @@ public struct Settings: Codable, Equatable, Sendable {
     public var playsSoundOnTelevision = true
     /// Minutes of still picture before the winter scene starts. 0 turns it off.
     public var winterSceneDelay = 5
+    /// Slowly dims bright parts of the picture that do not move.
+    public var dimsStillAreas = true
 
     public init() {}
 }
@@ -103,6 +105,7 @@ extension Settings {
         read(.saturation, into: &saturation)
         read(.playsSoundOnTelevision, into: &playsSoundOnTelevision)
         read(.winterSceneDelay, into: &winterSceneDelay)
+        read(.dimsStillAreas, into: &dimsStillAreas)
     }
 }
 

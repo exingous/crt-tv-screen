@@ -14,6 +14,7 @@ final class Renderer: @unchecked Sendable {
         var flickerReduction = 0.0
         var saturation = 1.0
         var lines = VideoStandard.ntsc.lines
+        var dimsStillAreas = false
     }
 
     struct SceneUniforms {
@@ -51,6 +52,14 @@ final class Renderer: @unchecked Sendable {
     private var testPattern: Frame?
     private var drift = CGVector.zero
 
+    private let noDimming: MTLTexture
+    private let blockTarget: MTLTexture
+    private var dimming: MTLTexture
+    private var shouldRestoreStillAreas = false
+    private var stillnessWatch: DispatchSourceTimer?
+    /// Only touched on the animation queue.
+    private var stillness = StillnessMap(now: ProcessInfo.processInfo.systemUptime)
+
     private let animationQueue = DispatchQueue(label: "crt-screen.animation", qos: .userInteractive)
     private var animation: DispatchSourceTimer?
     private var phase = BurnInGuard.Phase.desktop
@@ -78,10 +87,19 @@ final class Renderer: @unchecked Sendable {
 
         var cache: CVMetalTextureCache?
         CVMetalTextureCacheCreate(nil, nil, device, nil, &cache)
-        guard let cache else { throw SessionError.graphicsUnavailable }
+        let blockDescriptor = MTLTextureDescriptor.texture2DDescriptor(
+            pixelFormat: Self.pixelFormat, width: StillnessMap.columns, height: StillnessMap.rows, mipmapped: false
+        )
+        blockDescriptor.usage = .renderTarget
+        guard let cache, let blockTarget = device.makeTexture(descriptor: blockDescriptor),
+              let noDimming = Self.makeMask([255], width: 1, height: 1, device: device)
+        else { throw SessionError.graphicsUnavailable }
 
         self.device = device
         self.queue = queue
+        self.blockTarget = blockTarget
+        self.noDimming = noDimming
+        dimming = noDimming
         pipeline = try device.makeRenderPipelineState(descriptor: descriptor)
         scenePipeline = try device.makeRenderPipelineState(descriptor: sceneDescriptor)
         textureCache = cache
@@ -132,6 +150,81 @@ final class Renderer: @unchecked Sendable {
         }
     }
 
+    // MARK: - Still areas
+
+    func watchForStillAreas() {
+        lock.withLock {
+            guard stillnessWatch == nil else { return }
+            let timer = DispatchSource.makeTimerSource(queue: animationQueue)
+            timer.schedule(deadline: .now(), repeating: .milliseconds(250), leeway: .milliseconds(50))
+            timer.setEventHandler { [weak self] in
+                self?.updateStillAreas(at: ProcessInfo.processInfo.systemUptime)
+            }
+            stillnessWatch = timer
+            timer.resume()
+        }
+    }
+
+    /// Brings back the full brightness, for when the user is looking closely.
+    func restoreStillAreas() {
+        lock.withLock { shouldRestoreStillAreas = true }
+    }
+
+    private func updateStillAreas(at now: TimeInterval) {
+        let (frame, shouldRestore) = lock.withLock {
+            // The test pattern and the scene are not the desktop's picture.
+            let isActive = look.dimsStillAreas && testPattern == nil && phase == .desktop
+            defer { shouldRestoreStillAreas = false }
+            return (isActive ? capturedFrame : nil, shouldRestoreStillAreas || !isActive)
+        }
+        if shouldRestore { stillness.restore(at: now) }
+        guard let frame else {
+            stillness = StillnessMap(now: now)
+            lock.withLock {
+                guard dimming !== noDimming else { return }
+                dimming = noDimming
+                if animation == nil { present() }
+            }
+            return
+        }
+
+        guard let pixels = blocks(of: frame.texture), stillness.update(with: pixels, at: now),
+              let mask = Self.makeMask(
+                  stillness.mask, width: StillnessMap.columns, height: StillnessMap.rows, device: device
+              )
+        else { return }
+        lock.withLock {
+            dimming = mask
+            if animation == nil { present() }
+        }
+    }
+
+    /// The picture scaled down to one BGRA pixel per block.
+    func blocks(of source: MTLTexture) -> [UInt8]? {
+        guard let commands = queue.makeCommandBuffer() else { return nil }
+        encode(source, look: Look(lines: StillnessMap.rows), into: blockTarget, using: commands)
+        commands.commit()
+        commands.waitUntilCompleted()
+        guard commands.status == .completed else { return nil }
+        var pixels = [UInt8](repeating: 0, count: blockTarget.width * blockTarget.height * 4)
+        blockTarget.getBytes(
+            &pixels, bytesPerRow: blockTarget.width * 4,
+            from: MTLRegionMake2D(0, 0, blockTarget.width, blockTarget.height), mipmapLevel: 0
+        )
+        return pixels
+    }
+
+    static func makeMask(_ values: [UInt8], width: Int, height: Int, device: MTLDevice) -> MTLTexture? {
+        let descriptor = MTLTextureDescriptor.texture2DDescriptor(
+            pixelFormat: .r8Unorm, width: width, height: height, mipmapped: false
+        )
+        let texture = device.makeTexture(descriptor: descriptor)
+        texture?.replace(
+            region: MTLRegionMake2D(0, 0, width, height), mipmapLevel: 0, withBytes: values, bytesPerRow: width
+        )
+        return texture
+    }
+
     // MARK: - Winter scene
 
     /// Fades between the desktop, the winter scene and a dark screen.
@@ -155,10 +248,12 @@ final class Renderer: @unchecked Sendable {
         timer.resume()
     }
 
-    func stopAnimation() {
+    func stop() {
         lock.withLock {
             animation?.cancel()
             animation = nil
+            stillnessWatch?.cancel()
+            stillnessWatch = nil
             layer = nil
         }
     }
@@ -196,6 +291,7 @@ final class Renderer: @unchecked Sendable {
         else { return }
         encode(
             frame.texture, look: look, drift: testPattern == nil ? drift : .zero, scene: scene,
+            dimming: testPattern == nil ? dimming : nil,
             into: drawable.texture, using: commands
         )
         commands.present(drawable)
@@ -206,7 +302,7 @@ final class Renderer: @unchecked Sendable {
 
     func encode(
         _ source: MTLTexture, look: Look, drift: CGVector = .zero, scene: SceneUniforms = SceneUniforms(),
-        into target: MTLTexture, using commands: MTLCommandBuffer
+        dimming: MTLTexture? = nil, into target: MTLTexture, using commands: MTLCommandBuffer
     ) {
         let pass = MTLRenderPassDescriptor()
         pass.colorAttachments[0].texture = target
@@ -234,6 +330,7 @@ final class Renderer: @unchecked Sendable {
         encoder.setVertexBytes(&uniforms, length: MemoryLayout<Uniforms>.stride, index: 0)
         encoder.setFragmentBytes(&uniforms, length: MemoryLayout<Uniforms>.stride, index: 0)
         encoder.setFragmentTexture(source, index: 0)
+        encoder.setFragmentTexture(dimming ?? noDimming, index: 1)
         encoder.drawPrimitives(type: .triangleStrip, vertexStart: 0, vertexCount: 4)
         if scene.opacity > 0 {
             var scene = scene

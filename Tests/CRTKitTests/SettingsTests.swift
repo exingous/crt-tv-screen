@@ -19,6 +19,13 @@ import Testing
         #expect(store.load() == settings)
     }
 
+    @Test func missingValuesKeepTheirDefaults() throws {
+        let settings = try JSONDecoder().decode(Settings.self, from: Data(#"{"desktop":"large"}"#.utf8))
+        #expect(settings.desktop == .large)
+        #expect(settings.winterSceneDelay == Settings().winterSceneDelay)
+        #expect(settings.dimsStillAreas)
+    }
+
     @Test(arguments: DesktopSize.allCases)
     func desktopsMatchTheShapeOfTheTube(size: DesktopSize) {
         #expect(size.width * 3 == size.height * 4)

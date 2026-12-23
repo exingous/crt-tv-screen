@@ -113,6 +113,7 @@ public final class Session {
             height: configuration.desktop.pixelHeight,
             refreshRate: configuration.standard.refreshRate
         )
+        renderer.watchForStillAreas()
         watch = Task { [weak self] in
             while !Task.isCancelled {
                 self?.protectTube()
@@ -135,7 +136,10 @@ public final class Session {
         if let screen = NSScreen.with(id: virtualDisplay.displayID), screen.frame.contains(pointer) {
             let anyInput = CGEventType(rawValue: ~0)!
             let idle = CGEventSource.secondsSinceLastEventType(.combinedSessionState, eventType: anyInput)
-            if pointer != lastPointer || idle < 0.5 { burnInGuard.userReturned(at: now) }
+            if pointer != lastPointer || idle < 0.5 {
+                burnInGuard.userReturned(at: now)
+                renderer.restoreStillAreas()
+            }
         }
         lastPointer = pointer
 
@@ -149,7 +153,8 @@ public final class Session {
             insets: settings.insets,
             flickerReduction: settings.flickerReduction,
             saturation: settings.saturation,
-            lines: configuration.standard.lines
+            lines: configuration.standard.lines,
+            dimsStillAreas: settings.dimsStillAreas
         ))
         burnInGuard.delay = settings.winterSceneDelay > 0 ? TimeInterval(settings.winterSceneDelay * 60) : nil
         burnInGuard.userReturned(at: ProcessInfo.processInfo.systemUptime)
@@ -175,7 +180,7 @@ public final class Session {
         watch?.cancel()
         watch = nil
         await capture.stop()
-        renderer.stopAnimation()
+        renderer.stop()
         window?.close()
         window = nil
         restoreSound()
